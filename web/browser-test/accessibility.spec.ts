@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { devices, test, expect } from '@playwright/test';
 import { makeWav } from '../test/fixtures';
 
 test('completes the editor flow with keyboard controls and announces the download', async ({ page }) => {
@@ -109,19 +109,25 @@ test('keeps the editor readable and operable on narrow screens and with reduced 
   await page.locator('#file').setInputFiles({ name: `${'long-filename-'.repeat(8)}.wav`, mimeType: 'audio/wav', buffer: makeWav(1) });
   await page.locator('#begin-analysis').click();
   await expect(page.locator('#editor')).toBeVisible();
+  const tabs = page.getByRole('tablist', { name: '編集工程' }).getByRole('tab');
+  const phoneViewport = devices['iPhone 17'].viewport;
+  const tabRowPositions = () => tabs.evaluateAll(elements =>
+    [...new Set(elements.map(element => element.getBoundingClientRect().top))]);
   // Check real rendered targets, including dynamically generated detection buttons.
   for (const button of await page.locator('button:visible:enabled').all()) {
     const bounds = (await button.boundingBox())!;
     expect(bounds.width, await button.textContent() || '').toBeGreaterThanOrEqual(44);
     expect(bounds.height, await button.textContent() || '').toBeGreaterThanOrEqual(44);
   }
-  for (const width of [320, 390, 768]) {
+  for (const width of [320, 390, phoneViewport.width, 768]) {
     await page.setViewportSize({ width, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await tabRowPositions(), `editor tabs at ${width}px`).toHaveLength(1);
   }
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize(phoneViewport);
   await page.screenshot({ path: 'test-results/editor-mobile.png', fullPage: true });
   await page.addStyleTag({ content: 'html { font-size: 200%; }' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await tabRowPositions(), 'editor tabs at 200% text size').toHaveLength(1);
   expect(await page.locator('.spinner').evaluate(element => getComputedStyle(element).animationName)).toBe('none');
 });
