@@ -16,8 +16,6 @@ test('completes the editor flow with keyboard controls and announces the downloa
   await page.keyboard.press('Enter');
   await expect(page.getByRole('main')).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('tab', { name: '読み込み', selected: true })).toBeFocused();
-  await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'WAVファイルを選択' })).toBeFocused();
   await page.locator('#file').setInputFiles({ name: 'keyboard.wav', mimeType: 'audio/wav', buffer: makeWav() });
   await expect(page.getByRole('button', { name: '解析を開始' })).toBeFocused();
@@ -67,6 +65,41 @@ test('reports invalid files and accepts a replacement through the drop area', as
   await expect(page.getByRole('alert')).toBeHidden();
   await expect(page.locator('#filename')).toHaveText('replacement.wav');
   await expect(page.getByRole('button', { name: '解析を開始' })).toBeFocused();
+});
+
+test('replaces the source from the editor without reloading the page', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 960 });
+  await page.goto('/');
+  await page.locator('#file').setInputFiles({ name: 'original.wav', mimeType: 'audio/wav', buffer: makeWav() });
+  await page.getByRole('button', { name: '解析を開始' }).click();
+  await page.getByRole('tab', { name: '書き出し' }).click();
+
+  const fileChange = page.getByRole('button', { name: 'ファイルを変更' });
+  const editTabs = page.getByRole('tablist', { name: '編集工程' });
+  await expect(editTabs.getByRole('tab')).toHaveCount(3);
+  const fileBounds = (await fileChange.boundingBox())!;
+  const tabBounds = (await editTabs.boundingBox())!;
+  expect(fileBounds.x + fileBounds.width).toBeLessThan(tabBounds.x);
+  expect(Math.abs(fileBounds.y - tabBounds.y)).toBeLessThan(fileBounds.height);
+
+  const invalidSelection = page.waitForEvent('filechooser');
+  await fileChange.click();
+  await (await invalidSelection).setFiles({ name: 'invalid.wav', mimeType: 'audio/wav', buffer: Buffer.from('invalid') });
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('tab', { name: '書き出し', selected: true })).toBeVisible();
+  await expect(page.getByText('original.wav', { exact: true }).filter({ visible: true })).toBeVisible();
+
+  const replacement = page.waitForEvent('filechooser');
+  await fileChange.click();
+  await (await replacement).setFiles({ name: 'replacement.wav', mimeType: 'audio/wav', buffer: makeWav(1) });
+  await expect(page.locator('#filename')).toHaveText('replacement.wav');
+  await expect(editTabs).toBeHidden();
+  await expect(page.getByRole('alert')).toBeHidden();
+  const analyze = page.getByRole('button', { name: '解析を開始' });
+  await expect(analyze).toBeFocused();
+  await analyze.press('Enter');
+  await expect(page.getByRole('tab', { name: '範囲調整', selected: true })).toBeVisible();
+  await expect(page.locator('#seek')).toHaveAttribute('max', '1');
 });
 
 test('keeps the editor readable and operable on narrow screens and with reduced motion', async ({ page }) => {
