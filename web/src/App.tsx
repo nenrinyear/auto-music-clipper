@@ -16,6 +16,10 @@ const stages = [
   ['export', '書き出し'],
 ] as const;
 type Stage = typeof stages[number][0];
+type Recording = { source: { file: File; wav: Wav } } & (
+  | { analysis?: never; stage?: never }
+  | { analysis: Analysis; stage: Stage }
+);
 type Operation = 'load' | 'analyze' | 'preview' | 'export';
 type Activity = { operation?: Operation; progress?: string; error?: string };
 type ActivityEvent =
@@ -39,9 +43,7 @@ function errorMessage(error: unknown) {
 
 export function App() {
   const [{ operation, progress, error }, dispatch] = useReducer(activityReducer, {});
-  const [stage, setStage] = useState<Stage>();
-  const [source, setSource] = useState<{ file: File; wav: Wav }>();
-  const [analysis, setAnalysis] = useState<Analysis>();
+  const [recording, setRecording] = useState<Recording>();
   const [dragging, setDragging] = useState(false);
   const [bounds, setBounds] = useState({ start: '', end: '' });
   const [normalize, setNormalize] = useState(true);
@@ -59,6 +61,7 @@ export function App() {
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   const focus = useRef<'analyze' | 'trim' | undefined>(undefined);
 
+  const { source, analysis, stage } = recording ?? {};
   const busy = operation !== undefined;
   const wav = source?.wav;
   const sampleRate = wav?.sampleRate;
@@ -109,9 +112,7 @@ export function App() {
         playback.load(file, wav);
         setExportStatus('');
         setMeasurement(undefined);
-        setAnalysis(undefined);
-        setStage(undefined);
-        setSource({ file, wav });
+        setRecording({ source: { file, wav } });
         focus.current = 'analyze';
       });
     } catch (error) { reportError(error); }
@@ -128,8 +129,7 @@ export function App() {
             start: frameSeconds(result.start_frame ?? 0, source.wav.sampleRate),
             end: frameSeconds(result.end_frame ?? source.wav.frames, source.wav.sampleRate),
           });
-          setAnalysis(result);
-          setStage('trim');
+          setRecording({ source, analysis: result, stage: 'trim' });
           focus.current = 'trim';
         } catch (error) {
           focus.current = 'analyze';
@@ -154,7 +154,7 @@ export function App() {
   function selectStage(next: Stage) {
     if (next === stage) return;
     playback.stop();
-    setStage(next);
+    setRecording(current => current?.analysis ? { ...current, stage: next } : current);
   }
 
   function navigateTabs(event: KeyboardEvent<HTMLButtonElement>, index: number) {
