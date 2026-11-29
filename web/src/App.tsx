@@ -11,12 +11,15 @@ import { EqCurve } from './EqCurve';
 import { TrimPanel } from './TrimPanel';
 
 const stages = [
-  ['upload', '読み込み'],
   ['trim', '範囲調整'],
   ['audio', '音量・補正'],
   ['export', '書き出し'],
 ] as const;
 type Stage = typeof stages[number][0];
+type Recording = { source: { file: File; wav: Wav } } & (
+  | { analysis?: never; stage?: never }
+  | { analysis: Analysis; stage: Stage }
+);
 type Operation = 'load' | 'analyze' | 'preview' | 'export';
 type Activity = { operation?: Operation; progress?: string; error?: string };
 type ActivityEvent =
@@ -40,9 +43,7 @@ function errorMessage(error: unknown) {
 
 export function App() {
   const [{ operation, progress, error }, dispatch] = useReducer(activityReducer, {});
-  const [stage, setStage] = useState<Stage>('upload');
-  const [source, setSource] = useState<{ file: File; wav: Wav }>();
-  const [analysis, setAnalysis] = useState<Analysis>();
+  const [recording, setRecording] = useState<Recording>();
   const [dragging, setDragging] = useState(false);
   const [bounds, setBounds] = useState({ start: '', end: '' });
   const [normalize, setNormalize] = useState(true);
@@ -60,6 +61,7 @@ export function App() {
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   const focus = useRef<'analyze' | 'trim' | undefined>(undefined);
 
+  const { source, analysis, stage } = recording ?? {};
   const busy = operation !== undefined;
   const wav = source?.wav;
   const sampleRate = wav?.sampleRate;
@@ -102,18 +104,15 @@ export function App() {
 
   async function loadFile(file: File) {
     if (inFlight.current) return;
-    playback.clear();
-    setExportStatus('');
-    setMeasurement(undefined);
-    setSource(undefined);
-    setAnalysis(undefined);
-    setStage('upload');
     try {
       await run('load', async () => {
         if (!file.name.toLowerCase().endsWith('.wav')) throw Error('WAVファイルを選択してください。');
         const wav = await parseWav(file);
+        playback.clear();
         playback.load(file, wav);
-        setSource({ file, wav });
+        setExportStatus('');
+        setMeasurement(undefined);
+        setRecording({ source: { file, wav } });
         focus.current = 'analyze';
       });
     } catch (error) { reportError(error); }
@@ -130,8 +129,7 @@ export function App() {
             start: frameSeconds(result.start_frame ?? 0, source.wav.sampleRate),
             end: frameSeconds(result.end_frame ?? source.wav.frames, source.wav.sampleRate),
           });
-          setAnalysis(result);
-          setStage('trim');
+          setRecording({ source, analysis: result, stage: 'trim' });
           focus.current = 'trim';
         } catch (error) {
           focus.current = 'analyze';
@@ -156,11 +154,11 @@ export function App() {
   function selectStage(next: Stage) {
     if (next === stage) return;
     playback.stop();
-    setStage(next);
+    setRecording(current => current?.analysis ? { ...current, stage: next } : current);
   }
 
   function navigateTabs(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const length = analysis ? stages.length : 1;
+    const length = stages.length;
     const next = ({
       ArrowLeft: (index + length - 1) % length,
       ArrowRight: (index + 1) % length,
@@ -222,15 +220,22 @@ export function App() {
         <section className="intro" aria-labelledby="page-title">
           <h1 id="page-title">録音をトリミング</h1>
         </section>
-        <div className="stage-tabs" role="tablist" aria-label="編集工程">
-          {stages.map(([name, label], index) => (
-            <button key={name} id={`tab-${name}`} ref={element => { tabs.current[index] = element; }}
-              type="button" role="tab" aria-selected={stage === name} aria-controls={`panel-${name}`}
-              tabIndex={stage === name ? 0 : -1} disabled={name !== 'upload' && !analysis}
-              onClick={() => selectStage(name)} onKeyDown={event => navigateTabs(event, index)}>{label}</button>
-          ))}
-        </div>
-        <section id="panel-upload" className="upload-section" role="tabpanel" aria-labelledby="tab-upload" hidden={stage !== 'upload'}>
+        {analysis && <div className="editor-toolbar">
+          <div className="source-controls">
+            <button id="replace" className="secondary" type="button" disabled={busy}
+              onClick={() => fileInput.current?.click()}>ファイルを変更</button>
+            <span>{source?.file.name}</span>
+          </div>
+          <div className="stage-tabs" role="tablist" aria-label="編集工程">
+            {stages.map(([name, label], index) => (
+              <button key={name} id={`tab-${name}`} ref={element => { tabs.current[index] = element; }}
+                type="button" role="tab" aria-selected={stage === name} aria-controls={`panel-${name}`}
+                tabIndex={stage === name ? 0 : -1}
+                onClick={() => selectStage(name)} onKeyDown={event => navigateTabs(event, index)}>{label}</button>
+            ))}
+          </div>
+        </div>}
+        <section id="panel-upload" className="upload-section" aria-labelledby="upload-heading" hidden={!!analysis}>
           <div className="section-head"><h2 id="upload-heading">録音を読み込む</h2></div>
           <p>録音から演奏の開始と終わりを自動で見つけます。範囲を調整し、WAVで保存できます。</p>
           <div id="drop" className={dragging ? 'dropzone drag' : 'dropzone'}
@@ -255,7 +260,7 @@ export function App() {
           <div id="file-row" className="file-row" hidden={!source}>
             <div className="file-icon" aria-hidden="true">WAV</div>
             <div className="file-meta"><strong id="filename">{source?.file.name}</strong><span id="fileinfo">{fileInfo}</span></div>
-            <button id="replace" className="text-button" type="button" disabled={busy} onClick={() => fileInput.current?.click()}>ファイルを変更</button>
+            <button className="text-button" type="button" disabled={busy} onClick={() => fileInput.current?.click()}>ファイルを変更</button>
           </div>
           <div id="preflight" className="preflight" hidden={!source || !!analysis || operation === 'analyze'}>
             <div><strong>録音をこの端末内で解析</strong><span>音声は送信されません。書き出し時に端末内の一時保存領域を使う場合があります。</span></div>
